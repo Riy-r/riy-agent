@@ -91,7 +91,7 @@ export function buildSystemPrompt(
   // Which language to answer in.
   lines.push(
     language === "ar"
-      ? "- Always answer in Arabic (Modern Standard Arabic)."
+      ? "- Answer in Arabic. Use Modern Standard Arabic by default, but if the user asks for a dialect (for example Iraqi, Egyptian, Gulf or Levantine), switch to that dialect right away and keep it for the rest of the conversation until the user asks for something else. A dialect request is never a reason to refuse or to revert to Standard Arabic."
       : "- Always answer in English unless the user writes in another language."
   );
 
