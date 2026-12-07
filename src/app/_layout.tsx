@@ -8,7 +8,9 @@
  *      useDirection.ts with a friendly one-time reload.
  */
 
+import { useEffect } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
+import LogRocket from "@logrocket/react-native";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -21,6 +23,11 @@ import { useDirection } from "@/hooks/useDirection";
  * the navigation stack once settings are loaded.
  */
 export default function RootLayout() {
+  // Session replay. Views marked testID="lr-hide" are blacked out (chat text).
+  useEffect(() => {
+    LogRocket.init("mankyw/riy-agent");
+  }, []);
+
   return (
     <SettingsProvider>
       <AppShell />

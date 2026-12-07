@@ -154,6 +154,8 @@ export default function ChatScreen() {
           style={styles.flex}
           contentContainerStyle={styles.list}
           keyboardShouldPersistTaps="handled"
+          testID="lr-hide"
+          accessible={false}
         >
           {isEmpty ? (
             <View style={styles.empty}>
@@ -188,6 +190,8 @@ export default function ChatScreen() {
         {/* ---------- Composer ---------- */}
         <View style={styles.composer}>
           <TextInput
+            testID="lr-hide"
+            accessible={false}
             style={[
               styles.input,
               settings.language === "ar" ? styles.inputRtl : styles.inputLtr,
