@@ -179,8 +179,10 @@ export async function sendChat(
 
   // Search results come back with inline citation markers like 【2†L6-L10】.
   // Strip them so the reply reads (and is spoken) cleanly.
+  // Markdown bold (**text**) shows as raw asterisks in the app, so remove it.
   const reply = data.choices?.[0]?.message?.content
     ?.replace(/【[^】]*】/g, "")
+    .replace(/\*\*/g, "")
     .trim();
   if (!reply) {
     console.warn("[chat] empty reply:", JSON.stringify(data).slice(0, 500));
