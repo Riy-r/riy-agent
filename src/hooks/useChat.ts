@@ -29,6 +29,7 @@ import {
   localRefusal,
   sendChat,
 } from "@/services/ai";
+import { getRecentCommits, isRepoQuestion } from "@/services/github";
 import { transcribeAudio } from "@/services/speech-to-text";
 import { generateVideo } from "@/services/video";
 import { speak } from "@/services/text-to-speech";
@@ -106,7 +107,18 @@ export function useChat(settings: Settings, t: Translations) {
           settings.agentName
         );
 
-        const reply = await sendChat(currentHistory, systemPrompt);
+        // Live repo data, only when the user asks about the project's code.
+        let fullPrompt = systemPrompt;
+        if (isRepoQuestion(userText)) {
+          const commits = await getRecentCommits();
+          if (commits) {
+            fullPrompt +=
+              "\n\nLIVE DATA from the GitHub repository Riy-r/riy-agent (latest commits, newest first). Use it to answer repo questions:\n" +
+              commits;
+          }
+        }
+
+        const reply = await sendChat(currentHistory, fullPrompt);
 
         // 2. Save + show the reply.
         const updated = await appendMessage("assistant", reply);

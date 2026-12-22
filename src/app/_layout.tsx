@@ -17,6 +17,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { theme } from "@/constants/theme";
 import { SettingsProvider, useSettings } from "@/hooks/useSettings";
 import { useDirection } from "@/hooks/useDirection";
+import { EXPO_PROXY_URL, proxyHeaders } from "@/constants/config";
 
 /**
  * RootLayout: wraps the app in the shared SettingsProvider, then renders
@@ -26,6 +27,13 @@ export default function RootLayout() {
   // Session replay. Views marked testID="lr-hide" are blacked out (chat text).
   useEffect(() => {
     LogRocket.init("mankyw/riy-agent");
+  }, []);
+
+  // Free hosting sleeps when idle and the first request then fails. A quick
+  // ping on launch wakes the proxy before the first message or voice note.
+  useEffect(() => {
+    if (!EXPO_PROXY_URL) return;
+    fetch(`${EXPO_PROXY_URL}/`, { headers: proxyHeaders() }).catch(() => undefined);
   }, []);
 
   return (
