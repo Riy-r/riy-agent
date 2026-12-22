@@ -6,7 +6,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_PROXY_URL": "https://riy-agent-1.onrender.com"
+        "EXPO_PUBLIC_API_PROXY_URL": "https://riy-agent-2.onrender.com"
       }
     }
   }
