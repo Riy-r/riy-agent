@@ -35,6 +35,9 @@ export const OPENAI_BASE_URL = process.env.EXPO_PUBLIC_API_PROXY_URL
   ? `${process.env.EXPO_PUBLIC_API_PROXY_URL.replace(/\/$/, "")}/v1`
   : "https://api.openai.com/v1";
 
+/** The proxy base URL without the /v1 suffix (empty when no proxy is used). */
+export const EXPO_PROXY_URL = (process.env.EXPO_PUBLIC_API_PROXY_URL || "").replace(/\/$/, "");
+
 // Must match PROXY_TOKEN on the server, if the server sets one.
 const PROXY_TOKEN = process.env.EXPO_PUBLIC_API_PROXY_TOKEN || "";
 
@@ -49,6 +52,9 @@ export const CONTEXT_WINDOW = 10;
 
 // ---- Hard cap on the stored chat history (oldest messages are dropped) ----
 export const MAX_HISTORY = 200;
+
+// ---- Project repository (public), read by the agent for "last commit" questions ----
+export const GITHUB_REPO = "Riy-r/riy-agent";
 
 // ---- Recording limits ----
 export const MAX_RECORDING_SECONDS = 60; // OpenAI accepts up to 25 MB files
