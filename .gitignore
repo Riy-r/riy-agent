@@ -26,3 +26,7 @@ yarn-error.*
 
 # TypeScript
 *.tsbuildinfo
+agent_ops/.env
+agent_ops/.venv/
+agent_ops/browser_profile/
+agent_ops/reports/

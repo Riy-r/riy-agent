@@ -1,0 +1,8 @@
+[Unit]
+Description=RiyAgent daily check
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/riy-agent/agent_ops
+EnvironmentFile=%h/riy-agent/agent_ops/.env
+ExecStart=%h/riy-agent/agent_ops/.venv/bin/python daily_check.py https://www.youtube.com/@Riy.A_lovablestories
