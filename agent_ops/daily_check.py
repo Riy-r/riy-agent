@@ -20,8 +20,21 @@ def main(channel_url: str):
         page.goto(channel_url + "/videos", wait_until="domcontentloaded", timeout=60000)
         page.wait_for_timeout(4000)
         guard(page)
-        titles = page.locator("a#video-title-link, a#video-title").all_inner_texts()[:10]
-        titles = [t.strip() for t in titles if t.strip()]
+        # Video links are the most stable selector; titles come from their text.
+        links = page.locator('a[href*="watch?v="]')
+        titles = []
+        for i in range(min(links.count(), 30)):
+            t = (links.nth(i).get_attribute("title") or links.nth(i).inner_text() or "").strip()
+            if t and t not in titles:
+                titles.append(t)
+            if len(titles) == 10:
+                break
+        if not titles:
+            # Diagnostic: save a screenshot so we can see what YouTube served.
+            shot = REPORT_DIR / "debug_videos_page.png"
+            REPORT_DIR.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(shot), full_page=False)
+            notify(f"⚠️ لم أجد فيديوهات. الصفحة: {page.title()} — تم حفظ لقطة في {shot}")
     finally:
         ctx.close()
         pw.stop()
