@@ -1,0 +1,13 @@
+[Unit]
+Description=RiyAgent Telegram chat listener
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/riy-agent/agent_ops
+EnvironmentFile=%h/riy-agent/agent_ops/.env
+ExecStart=%h/riy-agent/agent_ops/.venv/bin/python telegram_listener.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
