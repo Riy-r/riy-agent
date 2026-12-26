@@ -54,14 +54,42 @@ def read_tab(page, channel_url, tab):
             continue
         seen.add(title)
         label = el.get_attribute("aria-label") or ""
+        href = el.get_attribute("href") or ""
         items.append({
             "title": title,
             "views": parse_views(label),
             "kind": "short" if tab == "/shorts" else "video",
+            "url": "https://www.youtube.com" + href if href.startswith("/") else href,
         })
         if len(items) == 10:
             break
     return items
+
+
+def _number(text):
+    m = re.search(r"([\d][\d.,]*)\s*([KMB]?)", text or "", re.I)
+    if not m:
+        return None
+    return int(float(m.group(1).replace(",", "")) * MULT[m.group(2).upper()])
+
+
+def read_engagement(page, url):
+    """Likes and comment count from a watch page. None where YouTube hides them."""
+    try:
+        page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        page.wait_for_timeout(3000)
+        likes = None
+        btn = page.locator('like-button-view-model button, button[aria-label*="like" i]').first
+        label = btn.get_attribute("aria-label", timeout=3000) or ""
+        likes = _number(label.replace("like this video", "").replace("لايك", "")) if label else None
+        page.evaluate("window.scrollTo(0, 900)")
+        page.wait_for_timeout(2500)
+        comments = None
+        ctext = page.locator("#count .count-text, ytd-comments-header-renderer #count").first.inner_text(timeout=3000)
+        comments = _number(ctext)
+        return {"likes": likes, "comments": comments}
+    except Exception:
+        return {"likes": None, "comments": None}
 
 
 def read_subscribers(page, channel_url):
@@ -89,50 +117,75 @@ def last_snapshot(channel_url):
     return last
 
 
-def suggestions(items, subs):
+def rate(item):
+    """Like rate = likes / views, or None when either is missing."""
+    if item.get("likes") is None or not item.get("views"):
+        return None
+    return item["likes"] / item["views"]
+
+
+def suggestions(items, subs, prev_items):
     tips = []
     if not items:
         return ["لم تُقرأ أي فيديوهات، تحقق من القناة أو من اللقطة المرفقة."]
-    viewed = [i for i in items if i["views"] is not None]
-    if len(items) < 5:
-        tips.append("عدد الفيديوهات قليل، الانتظام في النشر يرفع فرص الظهور.")
-    if viewed:
-        avg = sum(i["views"] for i in viewed) / len(viewed)
-        top = max(viewed, key=lambda i: i["views"])
-        if top["views"] >= 2 * max(avg, 1):
-            tips.append(f"«{top['title']}» تفوّق بمشاهدات كبيرة، كرر فكرته وأسلوبه.")
-        low = [i for i in viewed if i["views"] < avg / 3]
-        if low and len(low) >= len(viewed) / 2:
-            tips.append("أغلب العناوين ضعيفة المشاهدة، جرّب عناوين أوضح في أول ثانيتين أو صورة مصغّرة أقوى.")
+    with_views = [i for i in items if i.get("views")]
+    rated = [i for i in items if rate(i) is not None]
+    if with_views:
+        avg_views = sum(i["views"] for i in with_views) / len(with_views)
+        top = max(with_views, key=lambda i: i["views"])
+        if top["views"] >= 2 * avg_views:
+            tips.append(f"«{top['title'][:40]}» تفوّق بمشاهدات تقارب ضعف المتوسط، كرّر فكرته وأسلوب بدايته.")
+        weak = [i for i in with_views if i["views"] < avg_views / 3]
+        if weak and len(weak) >= len(with_views) / 2:
+            tips.append("أغلب الفيديوهات أقل من ثلث المتوسط، جرّب عناوين أوضح وصورة مصغّرة أقوى.")
+    if rated:
+        avg_rate = sum(rate(i) for i in rated) / len(rated)
+        best = max(rated, key=rate)
+        if rate(best) > 1.5 * avg_rate:
+            tips.append(f"نسبة الإعجاب في «{best['title'][:40]}» أعلى بكثير، المشاهدون يحبون هذا النوع.")
+        if avg_rate < 0.03:
+            tips.append("نسبة الإعجاب منخفضة عموماً، أضف دعوة واضحة للتفاعل في بداية الفيديو أو نهايته.")
+    commented = [i for i in items if (i.get("comments") or 0) > 0]
+    if items and not commented:
+        tips.append("لا توجد تعليقات تقريباً، اطرح سؤالاً مفتوحاً في الوصف وفي التعليق المثبّت.")
     shorts = sum(1 for i in items if i["kind"] == "short")
     if shorts and shorts == len(items):
-        tips.append("كل المحتوى شورت، الفيديو الطويل يزيد وقت المشاهدة ويقوّي الربح لاحقاً.")
+        tips.append("كل المحتوى شورت، أضف فيديو أطول أسبوعياً لزيادة وقت المشاهدة.")
     if subs is not None and subs < 100:
-        tips.append("المشتركون قليلون، أضف دعوة واضحة للاشتراك في نهاية كل فيديو.")
-    return tips or ["الأداء مستقر، استمر وراقب الأسبوع القادم."]
+        tips.append("المشتركون قليلون، اذكر الاشتراك بعبارة محددة في نهاية كل فيديو.")
+    if prev_items:
+        prev_titles = {i["title"] for i in prev_items}
+        new = [i for i in items if i["title"] not in prev_titles]
+        if not new:
+            tips.append("لم يُضف أي فيديو جديد منذ التقرير السابق، حافظ على الجدول الأسبوعي.")
+    return tips or ["الأداء مستقر، استمر على نفس الجدول."]
 
 
 def describe(channel_url, items, subs, prev):
-    viewed = [i for i in items if i["views"] is not None]
-    total = sum(i["views"] for i in viewed)
+    total_views = sum(i.get("views") or 0 for i in items)
+    total_likes = sum(i["likes"] for i in items if i.get("likes") is not None)
+    total_comments = sum(i["comments"] for i in items if i.get("comments") is not None)
     lines = [f"📺 {channel_url}"]
     subs_line = f"👥 المشتركون: {subs if subs is not None else 'غير معروف'}"
     if prev and prev.get("subs") is not None and subs is not None:
         diff = subs - prev["subs"]
-        subs_line += f" ({'+' if diff >= 0 else ''}{diff} منذ آخر تقرير)"
+        subs_line += f" ({'+' if diff >= 0 else ''}{diff} منذ التقرير السابق)"
     lines.append(subs_line)
-    lines.append(f"🎬 الفيديوهات المقروءة: {len(items)} | مشاهدات مجموعها: {total}")
-    if viewed:
-        best = max(viewed, key=lambda i: i["views"])
-        worst = min(viewed, key=lambda i: i["views"])
-        lines.append(f"🏆 الأفضل: {best['title']} ({best['views']})")
-        lines.append(f"🔻 الأضعف: {worst['title']} ({worst['views']})")
-    lines.append("📋 الأحدث:")
-    lines += [f"{n+1}. {i['title']}" + (f" — {i['views']} مشاهدة" if i["views"] is not None else "")
-              for n, i in enumerate(items)]
+    lines.append(f"👁 المشاهدات: {total_views} | 👍 الإعجابات: {total_likes} | 💬 التعليقات: {total_comments}")
+    rated = [i for i in items if rate(i) is not None]
+    if rated:
+        lines.append(f"📈 متوسط نسبة الإعجاب: {100 * sum(rate(i) for i in rated) / len(rated):.1f}%")
+    lines.append("🎬 أداء كل فيديو:")
+    for n, i in enumerate(items):
+        parts = [f"{i.get('views') or 0} مشاهدة"]
+        if i.get("likes") is not None:
+            parts.append(f"{i['likes']} إعجاب")
+        if i.get("comments") is not None:
+            parts.append(f"{i['comments']} تعليق")
+        lines.append(f"{n+1}. {i['title'][:60]} — " + "، ".join(parts))
     lines.append("💡 اقتراحات:")
-    lines += [f"• {t}" for t in suggestions(items, subs)]
-    lines.append("ℹ️ الإعجابات والتعليقات غير مقروءة من الصفحات العامة.")
+    lines += [f"• {t}" for t in suggestions(items, subs, prev.get("items") if prev else None)]
+    lines.append("ℹ️ المشاركات (shares) لا تظهر في الصفحات العامة، لذلك لا تُحسب.")
     return "\n".join(lines)
 
 
@@ -148,6 +201,9 @@ def main(channel_urls):
                     for it in read_tab(page, url, tab):
                         if it["title"] not in [x["title"] for x in items]:
                             items.append(it)
+                for it in items:
+                    if it.get("url"):
+                        it.update(read_engagement(page, it["url"]))
                 subs = read_subscribers(page, url)
                 prev = last_snapshot(url)
                 sections.append(describe(url, items, subs, prev))
