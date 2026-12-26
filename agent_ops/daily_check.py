@@ -45,16 +45,18 @@ def read_tab(page, channel_url, tab):
 
 
 def read_channel(page, channel_url):
-    """Return up to 10 titles, trying the Videos tab first, then Shorts."""
+    """Return up to 10 titles from videos and up to 10 from Shorts, combined."""
+    titles = []
     for tab in ("/videos", "/shorts"):
-        titles = read_tab(page, channel_url, tab)
-        if titles:
-            return titles
-    REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    shot = REPORT_DIR / f"debug_{channel_url.rsplit('/', 1)[-1]}.png"
-    page.screenshot(path=str(shot))
-    notify(f"⚠️ لم أجد فيديوهات في {channel_url}. لقطة شاشة: {shot}")
-    return []
+        for t in read_tab(page, channel_url, tab):
+            if t not in titles:
+                titles.append(t)
+    if not titles:
+        REPORT_DIR.mkdir(parents=True, exist_ok=True)
+        shot = REPORT_DIR / f"debug_{channel_url.rsplit('/', 1)[-1]}.png"
+        page.screenshot(path=str(shot))
+        notify(f"⚠️ لم أجد فيديوهات في {channel_url}. لقطة شاشة: {shot}")
+    return titles
 
 
 def main(channel_urls):
