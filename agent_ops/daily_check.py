@@ -5,6 +5,7 @@ Usage: python daily_check.py URL [URL ...]
 Env: RIYAGENT_DIR (optional), TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID for notify().
 """
 import sys
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -14,25 +15,46 @@ from approvals import notify
 REPORT_DIR = Path.home() / "riy-agent" / "reports"
 
 
-def read_channel(page, channel_url):
-    """Return up to 10 video titles from a channel's /videos page."""
-    page.goto(channel_url + "/videos", wait_until="domcontentloaded", timeout=60000)
+DURATION = re.compile(r"^\d{1,2}(:\d{2}){1,2}$")
+BADGES = {"New", "Short", "Shorts", "Live", "Premiere"}
+
+
+def clean_title(raw: str) -> str:
+    """Keep the title line; drop durations, view counts and badges."""
+    for line in (raw or "").splitlines():
+        line = line.strip()
+        if line and not DURATION.match(line) and line not in BADGES and not re.match(r"^[\d.,KM]+ (views|مشاهدة)", line):
+            return line
+    return ""
+
+
+def read_tab(page, channel_url, tab):
+    page.goto(channel_url + tab, wait_until="domcontentloaded", timeout=60000)
     page.wait_for_timeout(4000)
     guard(page)
-    links = page.locator('a[href*="watch?v="]')
+    links = page.locator('a[href*="watch?v="], a[href*="/shorts/"]')
     titles = []
-    for i in range(min(links.count(), 30)):
-        t = (links.nth(i).get_attribute("title") or links.nth(i).inner_text() or "").strip()
+    for i in range(min(links.count(), 40)):
+        el = links.nth(i)
+        t = clean_title(el.get_attribute("title") or el.inner_text())
         if t and t not in titles:
             titles.append(t)
         if len(titles) == 10:
             break
-    if not titles:
-        REPORT_DIR.mkdir(parents=True, exist_ok=True)
-        shot = REPORT_DIR / f"debug_{channel_url.rsplit('/', 1)[-1]}.png"
-        page.screenshot(path=str(shot))
-        notify(f"⚠️ لم أجد فيديوهات في {channel_url}. لقطة شاشة: {shot}")
     return titles
+
+
+def read_channel(page, channel_url):
+    """Return up to 10 titles, trying the Videos tab first, then Shorts."""
+    for tab in ("/videos", "/shorts"):
+        titles = read_tab(page, channel_url, tab)
+        if titles:
+            return titles
+    REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    shot = REPORT_DIR / f"debug_{channel_url.rsplit('/', 1)[-1]}.png"
+    page.screenshot(path=str(shot))
+    notify(f"⚠️ لم أجد فيديوهات في {channel_url}. لقطة شاشة: {shot}")
+    return []
 
 
 def main(channel_urls):
