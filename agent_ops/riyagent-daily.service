@@ -5,4 +5,4 @@ Description=RiyAgent daily check
 Type=oneshot
 WorkingDirectory=%h/riy-agent/agent_ops
 EnvironmentFile=%h/riy-agent/agent_ops/.env
-ExecStart=%h/riy-agent/agent_ops/.venv/bin/python daily_check.py https://www.youtube.com/@Riy.A_lovablestories
+ExecStart=%h/riy-agent/agent_ops/.venv/bin/python daily_check.py https://www.youtube.com/@Riy-Mythos-Stories https://www.youtube.com/@learn-Au-English
