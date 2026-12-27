@@ -80,8 +80,9 @@ def read_engagement(page, url):
         page.goto(url, wait_until="domcontentloaded", timeout=60000)
         page.wait_for_timeout(3000)
         # Official view count is published as a meta tag on watch and Shorts pages.
-        meta = page.locator('meta[itemprop="interactionCount"]').first
-        out["views"] = int(meta.get_attribute("content", timeout=3000) or "0") or None
+        html = page.content()
+        vm = re.search(r'"viewCount":\{"simpleText":"([^"]+)"', html) or re.search(r'"viewCount":"(\d+)"', html)
+        out["views"] = _number(vm.group(1)) if vm else None
         btn = page.locator('like-button-view-model button, button[aria-label*="like" i]').first
         label = btn.get_attribute("aria-label", timeout=3000) or ""
         out["likes"] = _number(label.replace("like this video", "").replace("لايك", "")) if label else None
@@ -95,9 +96,9 @@ def read_engagement(page, url):
 
 def read_subscribers(page, channel_url):
     page.goto(channel_url, wait_until="domcontentloaded", timeout=60000)
-    page.wait_for_timeout(3000)
+    page.wait_for_timeout(5000)
     try:
-        body = page.locator("body").inner_text(timeout=5000)
+        body = page.locator("body").inner_text(timeout=5000) + "\n" + page.content()
     except Exception:
         return None
     m = re.search(r"([\d][\d.,]*)\s*([KMB]?)\s+subscribers", body, re.I)
