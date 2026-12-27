@@ -98,9 +98,26 @@ def status():
     return f"🟢 البوت يعمل\n⏰ التقرير التالي: {nxt}\n📄 آخر تقرير: {last}"
 
 
+PLUGINS = None
+
+
 def handle(text):
+    global PLUGINS
     text = text.strip()
-    if text.startswith("/report"):
+    if PLUGINS is None:
+        import sys
+        sys.path.insert(0, str(AGENT_OPS))
+        from plugins import load
+        PLUGINS = load()
+    cmd = text.split()[0].lstrip("/").split("@")[0] if text.startswith("/") else ""
+    if cmd in PLUGINS:
+        arg = text[len(cmd) + 1:].strip() if text.startswith("/") else ""
+        send(PLUGINS[cmd].run(arg, answer))
+    elif cmd == "help":
+        lines = ["الأوامر المتاحة:", "/report — تقرير القنوات", "/status — حالة البوت"]
+        lines += [f"/{m.COMMAND} — {m.DESCRIPTION}" for m in PLUGINS.values()]
+        send("\n".join(lines))
+    elif text.startswith("/report"):
         run_report()
     elif text.startswith("/status"):
         send(status())
