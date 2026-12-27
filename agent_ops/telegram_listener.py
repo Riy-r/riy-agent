@@ -26,7 +26,7 @@ CHANNELS = [
     "https://www.youtube.com/@learn-Au-English",
 ]
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "allam-2-7b")
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.0-flash")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
 SYSTEM = ("أنت RiyAgent، مساعد شخصي يتحدث العربية بوضوح. تساعد رياض في قناتيه على يوتيوب "
           "وفي مشاريعه. لا تنفّذ نشراً أو دفعاً أو تغييراً في الحسابات، بل تقترح وتنتظر موافقته.")
 
@@ -56,9 +56,11 @@ def send(text):
 def ask_groq(question):
     body = json.dumps({"model": GROQ_MODEL, "messages": [
         {"role": "system", "content": SYSTEM}, {"role": "user", "content": question}]}).encode()
+    # Groq sits behind Cloudflare, which rejects the default Python user agent with 403.
     req = urllib.request.Request("https://api.groq.com/openai/v1/chat/completions", data=body,
                                  headers={"Authorization": f"Bearer {GROQ_KEY}",
-                                          "Content-Type": "application/json"})
+                                          "Content-Type": "application/json",
+                                          "User-Agent": "RiyAgent/1.0"})
     with urllib.request.urlopen(req, timeout=90) as r:
         return json.loads(r.read())["choices"][0]["message"]["content"]
 
@@ -109,6 +111,8 @@ def handle(text):
         sys.path.insert(0, str(AGENT_OPS))
         from plugins import load
         PLUGINS = load()
+    if text.lower() in ("help", "/help", "مساعدة"):
+        text = "/help"
     cmd = text.split()[0].lstrip("/").split("@")[0] if text.startswith("/") else ""
     if cmd in PLUGINS:
         arg = text[len(cmd) + 1:].strip() if text.startswith("/") else ""
