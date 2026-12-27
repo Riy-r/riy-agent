@@ -74,37 +74,36 @@ def _number(text):
 
 
 def read_engagement(page, url):
-    """Likes and comment count from a watch page. None where YouTube hides them."""
+    """Views, likes and comments from a watch page. None where YouTube hides them."""
+    out = {"views": None, "likes": None, "comments": None}
     try:
         page.goto(url, wait_until="domcontentloaded", timeout=60000)
         page.wait_for_timeout(3000)
-        likes = None
+        # Official view count is published as a meta tag on watch and Shorts pages.
+        meta = page.locator('meta[itemprop="interactionCount"]').first
+        out["views"] = int(meta.get_attribute("content", timeout=3000) or "0") or None
         btn = page.locator('like-button-view-model button, button[aria-label*="like" i]').first
         label = btn.get_attribute("aria-label", timeout=3000) or ""
-        likes = _number(label.replace("like this video", "").replace("لايك", "")) if label else None
+        out["likes"] = _number(label.replace("like this video", "").replace("لايك", "")) if label else None
         page.evaluate("window.scrollTo(0, 900)")
         page.wait_for_timeout(2500)
-        comments = None
         ctext = page.locator("#count .count-text, ytd-comments-header-renderer #count").first.inner_text(timeout=3000)
-        comments = _number(ctext)
-        return {"likes": likes, "comments": comments}
+        out["comments"] = _number(ctext)
     except Exception:
-        return {"likes": None, "comments": None}
-
+        pass
+    return out
 
 def read_subscribers(page, channel_url):
     page.goto(channel_url, wait_until="domcontentloaded", timeout=60000)
     page.wait_for_timeout(3000)
-    for sel in ("#subscriber-count", "yt-content-metadata-view-model"):
-        try:
-            txt = page.locator(sel).first.inner_text(timeout=3000)
-            m = re.search(r"([\d.,]+)\s*([KMB]?)", txt)
-            if m and ("subscriber" in txt.lower() or "مشترك" in txt):
-                return int(float(m.group(1).replace(",", "")) * MULT[m.group(2).upper()])
-        except Exception:
-            continue
-    return None
-
+    try:
+        body = page.locator("body").inner_text(timeout=5000)
+    except Exception:
+        return None
+    m = re.search(r"([\d][\d.,]*)\s*([KMB]?)\s+subscribers", body, re.I)
+    if not m:
+        m = re.search(r"([\d][\d.,]*)\s*([KMB]?)\s+مشترك", body)
+    return int(float(m.group(1).replace(",", "")) * MULT[m.group(2).upper()]) if m else None
 
 def last_snapshot(channel_url):
     if not HISTORY.exists():
@@ -128,6 +127,8 @@ def suggestions(items, subs, prev_items):
     tips = []
     if not items:
         return ["لم تُقرأ أي فيديوهات، تحقق من القناة أو من اللقطة المرفقة."]
+    if all(i.get("views") is None and i.get("likes") is None for i in items):
+        return ["لم تُقرأ أرقام المشاهدات أو الإعجابات، لا يمكن تقييم الأداء من هذا التشغيل."]
     with_views = [i for i in items if i.get("views")]
     rated = [i for i in items if rate(i) is not None]
     if with_views:
@@ -158,7 +159,7 @@ def suggestions(items, subs, prev_items):
         new = [i for i in items if i["title"] not in prev_titles]
         if not new:
             tips.append("لم يُضف أي فيديو جديد منذ التقرير السابق، حافظ على الجدول الأسبوعي.")
-    return tips or ["الأداء مستقر، استمر على نفس الجدول."]
+    return tips or ["لا توجد ملاحظات واضحة من هذه الأرقام، استمر على نفس الجدول."]
 
 
 def describe(channel_url, items, subs, prev):
