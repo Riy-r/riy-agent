@@ -7,7 +7,7 @@ Limits: public pages only. Likes and comments are not read (they need each watch
 import json
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from browser_profile import open_page, guard
@@ -116,15 +116,18 @@ def read_subscribers(page, channel_url):
         m = re.search(r"([\d][\d.,]*)\s*([KMB]?)\s+مشترك", body)
     return int(float(m.group(1).replace(",", "")) * MULT[m.group(2).upper()]) if m else None
 
-def last_snapshot(channel_url):
+def last_snapshot(channel_url, min_age_days=6):
+    """Latest record for this channel that is at least `min_age_days` old (a previous weekly run)."""
     if not HISTORY.exists():
         return None
+    cutoff = datetime.now() - timedelta(days=min_age_days)
     last = None
     for line in HISTORY.read_text(encoding="utf-8").splitlines():
         rec = json.loads(line)
-        if rec["channel"] == channel_url:
+        if rec["channel"] == channel_url and datetime.fromisoformat(rec["date"]) <= cutoff:
             last = rec
     return last
+
 
 
 def rate(item):
@@ -141,7 +144,7 @@ def suggestions(items, subs, prev_items):
     if all(i.get("views") is None and i.get("likes") is None for i in items):
         return ["لم تُقرأ أرقام المشاهدات أو الإعجابات، لا يمكن تقييم الأداء من هذا التشغيل."]
     with_views = [i for i in items if i.get("views")]
-    rated = [i for i in items if rate(i) is not None]
+    rated = [i for i in items if rate(i) is not None and i["views"] >= 20]
     if with_views:
         avg_views = sum(i["views"] for i in with_views) / len(with_views)
         top = max(with_views, key=lambda i: i["views"])
@@ -169,7 +172,9 @@ def suggestions(items, subs, prev_items):
         prev_titles = {i["title"] for i in prev_items}
         new = [i for i in items if i["title"] not in prev_titles]
         if not new:
-            tips.append("لم يُضف أي فيديو جديد منذ التقرير السابق، حافظ على الجدول الأسبوعي.")
+            tips.append("لم يُضف أي فيديو جديد منذ التقرير الأسبوعي السابق، حافظ على الجدول.")
+        else:
+            tips.append(f"أُضيف {len(new)} فيديو جديد منذ التقرير السابق، راقب أداءها في الأسبوع القادم.")
     return tips or ["لا توجد ملاحظات واضحة من هذه الأرقام، استمر على نفس الجدول."]
 
 
