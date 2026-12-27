@@ -41,9 +41,12 @@ def parse_views(text):
     return int(num * MULT[m.group(2).upper()])
 
 
-def read_tab(page, channel_url, tab):
+def read_tab(page, channel_url, tab, limit=5):
     page.goto(channel_url + tab, wait_until="domcontentloaded", timeout=60000)
-    page.wait_for_timeout(4000)
+    try:
+        page.wait_for_selector('a[href*="watch?v="], a[href*="/shorts/"]', timeout=8000)
+    except Exception:
+        pass  # empty tab: the loop below finds nothing
     guard(page)
     links = page.locator('a[href*="watch?v="], a[href*="/shorts/"]')
     items, seen = [], set()
@@ -61,7 +64,7 @@ def read_tab(page, channel_url, tab):
             "kind": "short" if tab == "/shorts" else "video",
             "url": "https://www.youtube.com" + href if href.startswith("/") else href,
         })
-        if len(items) == 10:
+        if len(items) == limit:
             break
     return items
 
@@ -78,25 +81,32 @@ def read_engagement(page, url):
     out = {"views": None, "likes": None, "comments": None}
     try:
         page.goto(url, wait_until="domcontentloaded", timeout=60000)
-        page.wait_for_timeout(3000)
-        # Official view count is published as a meta tag on watch and Shorts pages.
+        try:
+            page.wait_for_selector('like-button-view-model button, button[aria-label*="like" i]', timeout=8000)
+        except Exception:
+            pass
         html = page.content()
         vm = re.search(r'"viewCount":\{"simpleText":"([^"]+)"', html) or re.search(r'"viewCount":"(\d+)"', html)
         out["views"] = _number(vm.group(1)) if vm else None
-        btn = page.locator('like-button-view-model button, button[aria-label*="like" i]').first
-        label = btn.get_attribute("aria-label", timeout=3000) or ""
+        label = page.locator('like-button-view-model button, button[aria-label*="like" i]').first.get_attribute("aria-label", timeout=3000) or ""
         out["likes"] = _number(label.replace("like this video", "").replace("لايك", "")) if label else None
         page.evaluate("window.scrollTo(0, 900)")
-        page.wait_for_timeout(2500)
-        ctext = page.locator("#count .count-text, ytd-comments-header-renderer #count").first.inner_text(timeout=3000)
-        out["comments"] = _number(ctext)
+        try:
+            ctext = page.locator("#count .count-text, ytd-comments-header-renderer #count").first.inner_text(timeout=4000)
+            out["comments"] = _number(ctext)
+        except Exception:
+            pass
     except Exception:
         pass
     return out
 
+
 def read_subscribers(page, channel_url):
     page.goto(channel_url, wait_until="domcontentloaded", timeout=60000)
-    page.wait_for_timeout(5000)
+    try:
+        page.wait_for_selector("#subscriber-count, yt-content-metadata-view-model", timeout=8000)
+    except Exception:
+        pass
     try:
         body = page.locator("body").inner_text(timeout=5000) + "\n" + page.content()
     except Exception:
@@ -200,7 +210,7 @@ def main(channel_urls):
             try:
                 items = []
                 for tab in ("/videos", "/shorts"):
-                    for it in read_tab(page, url, tab):
+                    for it in read_tab(page, url, tab, limit=5):
                         if it["title"] not in [x["title"] for x in items]:
                             items.append(it)
                 for it in items:
