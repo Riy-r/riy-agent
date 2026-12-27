@@ -27,8 +27,18 @@ CHANNELS = [
 ]
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "allam-2-7b")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
-SYSTEM = ("أنت RiyAgent، مساعد شخصي يتحدث العربية بوضوح. تساعد رياض في قناتيه على يوتيوب "
-          "وفي مشاريعه. لا تنفّذ نشراً أو دفعاً أو تغييراً في الحسابات، بل تقترح وتنتظر موافقته.")
+SYSTEM = """أنت RiyAgent، مساعد شخصي لرياض. تجيب بنفس لغة السؤال: العربية إذا سأل بالعربية، والإنجليزية إذا سأل بالإنجليزية.
+
+حقائق عن قنوات رياض (مصدرها تقرير القنوات):
+- Mythos Stories (@Riy-Mythos-Stories): قصص أساطير وتاريخ بالإنجليزية مع ترجمة عربية. 25 مشتركاً. أفضل فيديو: "القمر الفضي" بـ464 مشاهدة.
+- Learn English with me (@learn-Au-English): دروس إنجليزية قصيرة للناطقين بالعربية. 18 مشتركاً و966 مشاهدة. الفيديوهات العملية (البنك، الاستئجار، السنترلينك) هي الأنجح.
+
+ما يستطيع البوت فعله فعلاً: /report لتقرير القنوات، /status للحالة، /read لقراءة صفحة عامة وتلخيصها. ولا يستطيع النشر أو الدفع أو تغيير الحسابات أو الاتصال الصوتي.
+
+قواعد:
+- لا تخترع أرقاماً أو حقائق. إن لم تعرف فقل ذلك.
+- لا تقل إنك تنتظر موافقة إلا إذا كان الأمر مطلوباً فعلاً.
+- كن موجزاً ومباشراً، وتذكّر ما قيل في المحادثة السابقة."""
 
 
 def _key(name, env):
@@ -53,9 +63,17 @@ def send(text):
         tg("sendMessage", chat_id=CHAT_ID, text=text[start:start + 3900])
 
 
+HISTORY = []  # recent (role, text) pairs, so follow-up questions make sense
+
+
+def remember(role, text):
+    HISTORY.append({"role": role, "content": text})
+    del HISTORY[:-8]
+
+
 def ask_groq(question):
     body = json.dumps({"model": GROQ_MODEL, "messages": [
-        {"role": "system", "content": SYSTEM}, {"role": "user", "content": question}]}).encode()
+        {"role": "system", "content": SYSTEM}, *HISTORY]}).encode()
     # Groq sits behind Cloudflare, which rejects the default Python user agent with 403.
     req = urllib.request.Request("https://api.groq.com/openai/v1/chat/completions", data=body,
                                  headers={"Authorization": f"Bearer {GROQ_KEY}",
@@ -66,8 +84,10 @@ def ask_groq(question):
 
 
 def ask_gemini(question):
+    contents = [{"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["content"]}]}
+                for m in HISTORY]
     body = json.dumps({"systemInstruction": {"parts": [{"text": SYSTEM}]},
-                       "contents": [{"parts": [{"text": question}]}]}).encode()
+                       "contents": contents}).encode()
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}"
     req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=90) as r:
@@ -75,6 +95,13 @@ def ask_gemini(question):
 
 
 def answer(question):
+    remember("user", question)
+    reply = _answer(question)
+    remember("assistant", reply)
+    return reply
+
+
+def _answer(question):
     errors = []
     for name, fn, key in (("Groq", ask_groq, GROQ_KEY), ("Gemini", ask_gemini, GEMINI_KEY)):
         if not key:
