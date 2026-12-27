@@ -229,8 +229,11 @@ def main(channel_urls):
             except Exception as e:  # one channel failing must not stop the others
                 sections.append(f"📺 {url}\n⚠️ خطأ: {e}")
     finally:
-        ctx.close()
-        pw.stop()
+        for closer in (ctx.close, pw.stop):
+            try:
+                closer()
+            except Exception:
+                pass  # browser already closed; the report itself is what matters
 
     with HISTORY.open("a", encoding="utf-8") as f:
         for rec in records:
