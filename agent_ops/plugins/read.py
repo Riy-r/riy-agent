@@ -7,7 +7,7 @@ import socket
 from urllib.parse import urlparse
 
 COMMAND = "read"
-DESCRIPTION = "/read رابط — يقرأ صفحة عامة ويلخصها بالعربية"
+DESCRIPTION = "يقرأ صفحة عامة ويلخصها بالعربية. مثال: /read https://www.youtube.com/@learn-Au-English"
 MAX_CHARS = 6000
 
 

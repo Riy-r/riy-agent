@@ -6,7 +6,7 @@ Options that can do it, each needing a decision before building:
 This plugin stays disabled until one is chosen.
 """
 COMMAND = "call"
-DESCRIPTION = "/call — الاتصال الصوتي (غير مفعّل بعد)"
+DESCRIPTION = "الاتصال الصوتي (غير مفعّل بعد، يحتاج اختيار مزود اتصال)"
 
 
 def run(arg, summarize):
