@@ -27,7 +27,7 @@ def _int(value):
         return None
 
 
-def channel_report(channel_url, limit=10):
+def channel_report(channel_url, limit=50):
     handle = re.search(r"@([\w.\-]+)", channel_url)
     if not handle:
         raise ValueError(f"unsupported channel URL: {channel_url}")
@@ -38,12 +38,29 @@ def channel_report(channel_url, limit=10):
     subs = None if channel["statistics"].get("hiddenSubscriberCount") else _int(channel["statistics"].get("subscriberCount"))
     uploads = channel["contentDetails"]["relatedPlaylists"]["uploads"]
 
-    pl = _get("playlistItems", part="contentDetails", playlistId=uploads, maxResults=limit)
-    ids = [i["contentDetails"]["videoId"] for i in pl.get("items", [])]
+    ids, token = [], None
+    while len(ids) < limit:  # playlist pages hold up to 50 uploads each
+        params = {"part": "contentDetails", "playlistId": uploads, "maxResults": min(50, limit - len(ids))}
+        if token:
+            params["pageToken"] = token
+        pl = _get("playlistItems", **params)
+        ids += [i["contentDetails"]["videoId"] for i in pl.get("items", [])]
+        token = pl.get("nextPageToken")
+        if not token:
+            break
     if not ids:
         return {"subs": subs, "items": []}
 
-    vids = _get("videos", part="snippet,statistics", id=",".join(ids))
+    items = []
+    for start in range(0, len(ids), 50):  # videos.list takes up to 50 ids per call
+        vids = _get("videos", part="snippet,statistics", id=",".join(ids[start:start + 50]))
+        items += _video_items(vids)
+    order = {vid: n for n, vid in enumerate(ids)}
+    items.sort(key=lambda i: order.get(i["url"].split("v=")[-1], 999))
+    return {"subs": subs, "items": items}
+
+
+def _video_items(vids):
     items = []
     for v in vids.get("items", []):
         st = v.get("statistics", {})
@@ -55,6 +72,4 @@ def channel_report(channel_url, limit=10):
             "kind": "video",
             "url": f"https://www.youtube.com/watch?v={v['id']}",
         })
-    order = {vid: n for n, vid in enumerate(ids)}
-    items.sort(key=lambda i: order.get(i["url"].split("v=")[-1], 99))
-    return {"subs": subs, "items": items}
+    return items

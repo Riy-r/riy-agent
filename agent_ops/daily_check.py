@@ -193,8 +193,9 @@ def describe(channel_url, items, subs, prev):
     rated = [i for i in items if rate(i) is not None]
     if rated:
         lines.append(f"📈 متوسط نسبة الإعجاب: {100 * sum(rate(i) for i in rated) / len(rated):.1f}%")
-    lines.append("🎬 أداء كل فيديو:")
-    for n, i in enumerate(items):
+    shown = sorted(items, key=lambda i: i.get("views") or 0, reverse=True)[:10]
+    lines.append(f"🎬 أفضل {len(shown)} فيديوهات من أصل {len(items)} (حسب المشاهدات):")
+    for n, i in enumerate(shown):
         parts = [f"{i.get('views') or 0} مشاهدة"]
         if i.get("likes") is not None:
             parts.append(f"{i['likes']} إعجاب")
