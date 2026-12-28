@@ -5,6 +5,7 @@ Run by riyagent-daily.timer. Usage: python daily_check.py URL [URL ...]
 Limits: public pages only. Likes and comments are not read (they need each watch page).
 """
 import json
+import os
 import re
 import sys
 from datetime import datetime, timedelta
@@ -213,6 +214,15 @@ def main(channel_urls):
     try:
         for url in channel_urls:
             try:
+                if os.environ.get("YOUTUBE_API_KEY"):
+                    from youtube_api import channel_report
+                    rep = channel_report(url)
+                    subs, items = rep["subs"], rep["items"]
+                    prev = last_snapshot(url)
+                    sections.append(describe(url, items, subs, prev))
+                    records.append({"channel": url, "date": datetime.now().isoformat(timespec="minutes"),
+                                    "subs": subs, "items": items})
+                    continue
                 items = []
                 for tab in ("/videos", "/shorts"):
                     for it in read_tab(page, url, tab, limit=5):
