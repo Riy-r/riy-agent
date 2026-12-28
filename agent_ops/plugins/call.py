@@ -1,7 +1,9 @@
 """/call +E164 text — place an outbound phone call via Twilio that speaks the text.
 
 Env (set in agent_ops/.env on the server, never in chat):
-  TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM (your Twilio number, E.164)
+  TWILIO_ACCOUNT_SID, TWILIO_FROM (your Twilio number, E.164)
+  preferred: TWILIO_API_KEY_SID (starts with SK) and TWILIO_API_KEY_SECRET
+  fallback:  TWILIO_AUTH_TOKEN (full account access; only if no API key is set)
 Trial accounts can only call numbers verified in the Twilio console.
 Outbound only. Incoming calls need a public HTTPS webhook (not built yet).
 """
@@ -19,12 +21,16 @@ MAX_TEXT = 300
 
 
 def run(arg, summarize):
-    sid = os.environ.get("TWILIO_ACCOUNT_SID", "")
+    account = os.environ.get("TWILIO_ACCOUNT_SID", "")
+    key_sid = os.environ.get("TWILIO_API_KEY_SID", "")
+    key_secret = os.environ.get("TWILIO_API_KEY_SECRET", "")
     token = os.environ.get("TWILIO_AUTH_TOKEN", "")
     sender = os.environ.get("TWILIO_FROM", "")
-    if not (sid and token and sender):
-        return ("📞 الاتصال غير مضبوط بعد. يلزم إضافة TWILIO_ACCOUNT_SID و TWILIO_AUTH_TOKEN "
-                "و TWILIO_FROM إلى agent_ops/.env على السيرفر.")
+    # Prefer a scoped API key; the account SID still goes in the URL.
+    username, secret = (key_sid, key_secret) if (key_sid and key_secret) else (account, token)
+    if not (account and username and secret and sender):
+        return ("📞 الاتصال غير مضبوط بعد. يلزم TWILIO_ACCOUNT_SID و TWILIO_FROM، "
+                "مع TWILIO_API_KEY_SID و TWILIO_API_KEY_SECRET (مفضّل) أو TWILIO_AUTH_TOKEN.")
     parts = (arg or "").split(maxsplit=1)
     if len(parts) < 2 or not PHONE.match(parts[0]):
         return "⚠️ الصيغة: /call +61400000000 النص الذي تريد أن يُقال"
@@ -34,8 +40,8 @@ def run(arg, summarize):
     twiml = f'<Response><Say language="{lang}"{voice}>{escape(text)}</Say></Response>'
     data = urllib.parse.urlencode({"To": to, "From": sender, "Twiml": twiml}).encode()
     req = urllib.request.Request(
-        f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Calls.json", data=data,
-        headers={"Authorization": "Basic " + base64.b64encode(f"{sid}:{token}".encode()).decode(),
+        f"https://api.twilio.com/2010-04-01/Accounts/{account}/Calls.json", data=data,
+        headers={"Authorization": "Basic " + base64.b64encode(f"{username}:{secret}".encode()).decode(),
                  "User-Agent": "RiyAgent/1.0"})
     try:
         import json
