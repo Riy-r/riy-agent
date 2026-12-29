@@ -1,17 +1,15 @@
 """Telegram chat with RiyAgent (stdlib only, runs as riyagent-telegram.service).
 
-Accepts messages only from TELEGRAM_CHAT_ID. Commands:
-  /report  run the channel report now
-  /status  show the timer and the last report file
-  anything else goes to an LLM (Groq first, Gemini as fallback).
-
-Keys are read from env, or from the existing files in RIYAGENT_DIR (.groq_key, .gemini_key),
-so they never appear in chat.
+Only the owner's chat (TELEGRAM_CHAT_ID) is answered. Commands: /report /status /read /call /help.
+Free text goes to the LLM. Groq models that support tools can call the tools below;
+anything that places a call waits for the owner to reply "نعم".
 """
 import json
 import os
 import subprocess
+import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -27,18 +25,24 @@ CHANNELS = [
 ]
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "allam-2-7b")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
-SYSTEM = """أنت RiyAgent، مساعد شخصي لرياض. تجيب بنفس لغة السؤال: العربية إذا سأل بالعربية، والإنجليزية إذا سأل بالإنجليزية.
+SYSTEM = """أنت RiyAgent، مساعد شخصي لرياض. تجيب بنفس لغة السؤال.
 
-حقائق عن قنوات رياض (مصدرها تقرير القنوات):
-- Mythos Stories (@Riy-Mythos-Stories): قصص أساطير وتاريخ بالإنجليزية مع ترجمة عربية. 25 مشتركاً. أفضل فيديو: "القمر الفضي" بـ464 مشاهدة.
-- Learn English with me (@learn-Au-English): دروس إنجليزية قصيرة للناطقين بالعربية. 18 مشتركاً و966 مشاهدة. الفيديوهات العملية (البنك، الاستئجار، السنترلينك) هي الأنجح.
+حقائق عن قنوات رياض (من تقرير القنوات):
+- Mythos Stories (@Riy-Mythos-Stories): قصص أساطير وتاريخ بالإنجليزية مع ترجمة عربية.
+- Learn English with me (@learn-Au-English): دروس إنجليزية قصيرة للناطقين بالعربية.
 
-ما يستطيع البوت فعله فعلاً: /report لتقرير القنوات، /status للحالة، /read لقراءة صفحة عامة وتلخيصها. ولا يستطيع النشر أو الدفع أو تغيير الحسابات أو الاتصال الصوتي.
-
-قواعد:
-- لا تخترع أرقاماً أو حقائق. إن لم تعرف فقل ذلك.
-- لا تقل إنك تنتظر موافقة إلا إذا كان الأمر مطلوباً فعلاً.
-- كن موجزاً ومباشراً، وتذكّر ما قيل في المحادثة السابقة."""
+الأدوات المتاحة لك: تقرير القنوات، وحالة البوت، وقراءة صفحة عامة، واتصال هاتفي.
+- استخدم الأداة عندما يحتاجها السؤال فعلاً، ولا تستخدمها للأسئلة العامة.
+- الاتصال الهاتفي لا ينفذ إلا بعد تأكيد رياض، فاطلب منه الكلمة "نعم".
+- لا تخترع أرقاماً أو حقائق. إن لم تعرف فقل ذلك."""
+TOOLS = [
+    {"type": "function", "function": {"name": "channel_report_latest", "description": "Read the latest saved channel report (views, likes, comments, suggestions).", "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {"name": "run_channel_report", "description": "Start a fresh channel report now. It takes a few minutes and is sent to Telegram when ready.", "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {"name": "read_web_page", "description": "Read a public web page and return its text.", "parameters": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}}},
+    {"type": "function", "function": {"name": "place_phone_call", "description": "Call a phone number and speak a message. Waits for the owner to reply نعم before calling.", "parameters": {"type": "object", "properties": {"number": {"type": "string", "description": "E.164, e.g. +61400000000"}, "message": {"type": "string"}}, "required": ["number", "message"]}}},
+]
+PENDING = {}  # e.g. {"call": {...}} waiting for the owner's confirmation
+HISTORY = []  # recent turns, so follow-up questions make sense
 
 
 def _key(name, env):
@@ -63,54 +67,95 @@ def send(text):
         tg("sendMessage", chat_id=CHAT_ID, text=text[start:start + 3900])
 
 
-HISTORY = []  # recent (role, text) pairs, so follow-up questions make sense
-
-
 def remember(role, text):
     HISTORY.append({"role": role, "content": text})
     del HISTORY[:-8]
 
 
-def ask_groq(question):
-    body = json.dumps({"model": GROQ_MODEL, "messages": [
-        {"role": "system", "content": SYSTEM}, *HISTORY]}).encode()
-    # Groq sits behind Cloudflare, which rejects the default Python user agent with 403.
-    req = urllib.request.Request("https://api.groq.com/openai/v1/chat/completions", data=body,
+def _groq(messages, use_tools):
+    body = {"model": GROQ_MODEL, "messages": messages}
+    if use_tools:
+        body["tools"] = TOOLS
+    req = urllib.request.Request("https://api.groq.com/openai/v1/chat/completions",
+                                 data=json.dumps(body).encode(),
                                  headers={"Authorization": f"Bearer {GROQ_KEY}",
                                           "Content-Type": "application/json",
                                           "User-Agent": "RiyAgent/1.0"})
     with urllib.request.urlopen(req, timeout=90) as r:
-        return json.loads(r.read())["choices"][0]["message"]["content"]
+        return json.loads(r.read())["choices"][0]["message"]
+
+
+def ask_groq(question):
+    messages = [{"role": "system", "content": SYSTEM}, *HISTORY, {"role": "user", "content": question}]
+    try:
+        for _ in range(3):  # at most three rounds of tool calls
+            msg = _groq(messages, use_tools=True)
+            calls = msg.get("tool_calls") or []
+            if not calls:
+                return msg.get("content") or ""
+            messages.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
+            for c in calls:
+                args = json.loads(c["function"].get("arguments") or "{}")
+                result = run_tool(c["function"]["name"], args)
+                messages.append({"role": "tool", "tool_call_id": c["id"], "content": str(result)})
+        return msg.get("content") or "لم أكمل الطلب، حاول بصيغة أبسط."
+    except urllib.error.HTTPError as e:
+        if e.code != 400:
+            raise
+        # The model does not support tools: answer without them.
+        return _groq([{"role": "system", "content": SYSTEM}, *HISTORY, {"role": "user", "content": question}],
+                     use_tools=False).get("content") or ""
 
 
 def ask_gemini(question):
     contents = [{"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["content"]}]}
-                for m in HISTORY]
-    body = json.dumps({"systemInstruction": {"parts": [{"text": SYSTEM}]},
-                       "contents": contents}).encode()
+                for m in HISTORY] + [{"role": "user", "parts": [{"text": question}]}]
+    body = json.dumps({"systemInstruction": {"parts": [{"text": SYSTEM}]}, "contents": contents}).encode()
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}"
     req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=90) as r:
         return json.loads(r.read())["candidates"][0]["content"]["parts"][0]["text"]
 
 
+def run_tool(name, args):
+    if name == "channel_report_latest":
+        reports = sorted(REPORT_DIR.glob("report_*.txt")) if REPORT_DIR.exists() else []
+        return reports[-1].read_text(encoding="utf-8")[:3000] if reports else "لا يوجد تقرير محفوظ بعد."
+    if name == "run_channel_report":
+        run_report()
+        return "بدأ التقرير، وسيصل إلى Telegram خلال بضع دقائق."
+    if name == "read_web_page":
+        from plugins import load
+        return load()["read"].run(args.get("url", ""), lambda prompt: prompt[-5000:])
+    if name == "place_phone_call":
+        PENDING["call"] = {"number": args.get("number", ""), "message": args.get("message", "")}
+        return (f"بانتظار تأكيد رياض قبل الاتصال بـ {PENDING['call']['number']}. "
+                "اطلب منه أن يرد بكلمة نعم.")
+    return "أداة غير معروفة."
+
+
 def answer(question):
+    if PENDING.get("call") and question.strip() in ("نعم", "yes", "Yes", "ok", "تأكيد"):
+        call = PENDING.pop("call")
+        from plugins import load
+        return load()["call"].run(f"{call['number']} {call['message']}", None)
     remember("user", question)
-    reply = _answer(question)
+    reply = ""
+    errors = []
+    if GROQ_KEY:
+        try:
+            reply = ask_groq(question)
+        except Exception as e:
+            errors.append(f"Groq: {e}")
+    if not reply and GEMINI_KEY:
+        try:
+            reply = ask_gemini(question)
+        except Exception as e:
+            errors.append(f"Gemini: {e}")
+    if not reply:
+        reply = "تعذّر الرد الآن.\n" + "\n".join(errors) if errors else "لا توجد مفاتيح ذكاء اصطناعي مضبوطة."
     remember("assistant", reply)
     return reply
-
-
-def _answer(question):
-    errors = []
-    for name, fn, key in (("Groq", ask_groq, GROQ_KEY), ("Gemini", ask_gemini, GEMINI_KEY)):
-        if not key:
-            continue
-        try:
-            return fn(question)
-        except Exception as e:  # fall through to the next provider
-            errors.append(f"{name}: {e}")
-    return "تعذّر الرد الآن.\n" + "\n".join(errors) if errors else "لا توجد مفاتيح ذكاء اصطناعي مضبوطة."
 
 
 def run_report():
@@ -134,7 +179,6 @@ def handle(text):
     global PLUGINS
     text = text.strip()
     if PLUGINS is None:
-        import sys
         sys.path.insert(0, str(AGENT_OPS))
         from plugins import load
         PLUGINS = load()
@@ -142,18 +186,17 @@ def handle(text):
         text = "/help"
     cmd = text.split()[0].lstrip("/").split("@")[0] if text.startswith("/") else ""
     if cmd in PLUGINS:
-        arg = text[len(cmd) + 1:].strip() if text.startswith("/") else ""
-        send(PLUGINS[cmd].run(arg, answer))
+        arg = text[len(cmd) + 1:].strip()
+        send(PLUGINS[cmd].run(arg, lambda p: ask_groq(p) if GROQ_KEY else ask_gemini(p)))
     elif cmd == "help":
         lines = ["الأوامر المتاحة:", "/report — تقرير القنوات", "/status — حالة البوت"]
         lines += [f"/{m.COMMAND} — {m.DESCRIPTION}" for m in PLUGINS.values()]
+        lines.append("أو اكتب سؤالك عادياً، وسأستخدم الأدوات عند الحاجة.")
         send("\n".join(lines))
-    elif text.startswith("/report"):
+    elif cmd == "report":
         run_report()
-    elif text.startswith("/status"):
+    elif cmd == "status":
         send(status())
-    elif text.startswith("/start"):
-        send("مرحباً رياض. أرسل /report لتقرير القنوات، أو /status للحالة، أو اكتب أي سؤال.")
     else:
         send(answer(text))
 
@@ -165,16 +208,15 @@ def main():
             params = {"timeout": 25, "allowed_updates": json.dumps(["message"])}
             if offset:
                 params["offset"] = offset
-            for u in tg("getUpdates", **{k: v for k, v in params.items()}).get("result", []):
+            for u in tg("getUpdates", **params).get("result", []):
                 offset = u["update_id"] + 1
                 msg = u.get("message") or {}
-                # Only the owner's chat may talk to the agent.
                 if str(msg.get("chat", {}).get("id")) != str(CHAT_ID) or "text" not in msg:
-                    continue
+                    continue  # only the owner's chat
                 handle(msg["text"])
         except Exception as e:
-            time.sleep(10)  # network hiccup: back off and keep listening
             print(f"listener error: {e}", flush=True)
+            time.sleep(10)
 
 
 if __name__ == "__main__":
