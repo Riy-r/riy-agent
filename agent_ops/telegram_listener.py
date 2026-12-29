@@ -138,7 +138,11 @@ def run_tool(name, args):
         return "بدأ التقرير، وسيصل إلى Telegram خلال بضع دقائق."
     if name == "read_web_page":
         from plugins import load
-        page = load()["read"].run(args.get("url", ""), lambda prompt: prompt[-5000:])
+        url = args.get("url", "")
+        if any(url.rstrip("/") == c.rstrip("/") for c in CHANNELS):
+            # Our own channels: the saved report is the only source, never the page text.
+            return "تقرير القنوات (المصدر الوحيد لأرقام قنوات رياض):\n" + latest_report()
+        page = load()["read"].run(url, lambda prompt: prompt[-5000:])
         return page + "\n\nتقرير القنوات (المصدر الوحيد للأرقام):\n" + latest_report()
     if name == "place_phone_call":
         PENDING["call"] = {"number": args.get("number", ""), "message": args.get("message", "")}
