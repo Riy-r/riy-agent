@@ -117,7 +117,7 @@ def ask_gemini(question):
         return json.loads(r.read())["candidates"][0]["content"]["parts"][0]["text"]
 
 
-def latest_report(limit=2500):
+def latest_report(limit=12000):
     reports = sorted(REPORT_DIR.glob("report_*.txt")) if REPORT_DIR.exists() else []
     return reports[-1].read_text(encoding="utf-8")[:limit] if reports else ""
 
