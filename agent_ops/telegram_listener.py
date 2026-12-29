@@ -117,6 +117,18 @@ def ask_gemini(question):
         return json.loads(r.read())["candidates"][0]["content"]["parts"][0]["text"]
 
 
+def latest_report(limit=2500):
+    reports = sorted(REPORT_DIR.glob("report_*.txt")) if REPORT_DIR.exists() else []
+    return reports[-1].read_text(encoding="utf-8")[:limit] if reports else ""
+
+
+def summarize_page(prompt):
+    """Summaries use numbers from the latest report, never numbers from page text."""
+    rule = ("\n\nقاعدة: الأرقام (المشتركون، المشاهدات، الإعجابات، التعليقات) خذها فقط من تقرير القنوات التالي. "
+            "إن لم يرد الرقم في التقرير فقل إنه غير متوفر، ولا تخترع أرقاماً.\n\nتقرير القنوات:\n")
+    return ask_groq(prompt + rule + latest_report()) if GROQ_KEY else ask_gemini(prompt + rule + latest_report())
+
+
 def run_tool(name, args):
     if name == "channel_report_latest":
         reports = sorted(REPORT_DIR.glob("report_*.txt")) if REPORT_DIR.exists() else []
@@ -126,7 +138,8 @@ def run_tool(name, args):
         return "بدأ التقرير، وسيصل إلى Telegram خلال بضع دقائق."
     if name == "read_web_page":
         from plugins import load
-        return load()["read"].run(args.get("url", ""), lambda prompt: prompt[-5000:])
+        page = load()["read"].run(args.get("url", ""), lambda prompt: prompt[-5000:])
+        return page + "\n\nتقرير القنوات (المصدر الوحيد للأرقام):\n" + latest_report()
     if name == "place_phone_call":
         PENDING["call"] = {"number": args.get("number", ""), "message": args.get("message", "")}
         return (f"بانتظار تأكيد رياض قبل الاتصال بـ {PENDING['call']['number']}. "
@@ -187,7 +200,7 @@ def handle(text):
     cmd = text.split()[0].lstrip("/").split("@")[0] if text.startswith("/") else ""
     if cmd in PLUGINS:
         arg = text[len(cmd) + 1:].strip()
-        send(PLUGINS[cmd].run(arg, lambda p: ask_groq(p) if GROQ_KEY else ask_gemini(p)))
+        send(PLUGINS[cmd].run(arg, summarize_page))
     elif cmd == "help":
         lines = ["الأوامر المتاحة:", "/report — تقرير القنوات", "/status — حالة البوت"]
         lines += [f"/{m.COMMAND} — {m.DESCRIPTION}" for m in PLUGINS.values()]
