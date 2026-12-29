@@ -134,8 +134,9 @@ def run_tool(name, args):
         reports = sorted(REPORT_DIR.glob("report_*.txt")) if REPORT_DIR.exists() else []
         return reports[-1].read_text(encoding="utf-8")[:3000] if reports else "لا يوجد تقرير محفوظ بعد."
     if name == "run_channel_report":
-        run_report()
-        return "بدأ التقرير، وسيصل إلى Telegram خلال بضع دقائق."
+        if run_report():
+            return "بدأ التقرير، وسيصل إلى Telegram خلال بضع دقائق."
+        return "التقرير قيد التشغيل بالفعل، لن أبدأ نسخة أخرى."
     if name == "read_web_page":
         from plugins import load
         url = args.get("url", "")
@@ -175,9 +176,18 @@ def answer(question):
     return reply
 
 
+LAST_REPORT_START = 0.0
+
+
 def run_report():
+    """Start the channel report, but never twice within 10 minutes (a repeated tool call would send it twice)."""
+    global LAST_REPORT_START
+    if time.time() - LAST_REPORT_START < 600:
+        return False
+    LAST_REPORT_START = time.time()
     send("⏳ أعد التقرير الآن، لحظات...")
     subprocess.Popen([str(AGENT_OPS / ".venv/bin/python"), "daily_check.py", *CHANNELS], cwd=AGENT_OPS)
+    return True
 
 
 def status():
