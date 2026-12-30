@@ -80,6 +80,8 @@ def run_tool(name, args):
     if name == "run_channel_report":
         return "بدأ التقرير، وسيصل إلى Telegram خلال بضع دقائق." if start_report() else "التقرير قيد التشغيل بالفعل."
     if name == "read_web_page":
+        if "read" not in _plugins():  # switched off in the settings page
+            return "قراءة الصفحات متوقفة من الإعدادات."
         url = args.get("url", "")
         if any(url.rstrip("/") == c.rstrip("/") for c in CHANNELS):
             return "تقرير القنوات (المصدر الوحيد لأرقام قنوات رياض):\n" + latest_report()
