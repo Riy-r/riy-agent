@@ -37,6 +37,8 @@ TOOLS = [
     {"type": "function", "function": {"name": "run_channel_report", "description": "Start a fresh channel report now. It takes a few minutes and is sent to Telegram when ready.", "parameters": {"type": "object", "properties": {}}}},
     {"type": "function", "function": {"name": "read_web_page", "description": "Read a public web page and return its text.", "parameters": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}}},
     {"type": "function", "function": {"name": "place_phone_call", "description": "Call a phone number and speak a message. Waits for the owner to reply نعم before calling.", "parameters": {"type": "object", "properties": {"number": {"type": "string", "description": "E.164, e.g. +61400000000"}, "message": {"type": "string"}}, "required": ["number", "message"]}}},
+    {"type": "function", "function": {"name": "list_plugins", "description": "List the plugins (read, call) and whether each is on or off.", "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {"name": "set_plugin", "description": "Turn a plugin on or off. Use only when the owner asks to enable or disable it.", "parameters": {"type": "object", "properties": {"name": {"type": "string", "enum": ["read", "call"]}, "enabled": {"type": "boolean"}}, "required": ["name", "enabled"]}}},
 ]
 PENDING = {}  # e.g. {"call": {...}} waiting for the owner's confirmation
 
@@ -74,7 +76,39 @@ def _plugins():
     return load()
 
 
+def _plugin_state():
+    f = AGENT_OPS / "plugins_state.json"
+    try:
+        return json.loads(f.read_text(encoding="utf-8"))
+    except Exception:
+        return {"disabled_plugins": []}
+
+
+def _plugins_module():
+    import sys
+    if str(AGENT_OPS) not in sys.path:
+        sys.path.insert(0, str(AGENT_OPS))
+    import plugins as _pl
+    return _pl
+
+
 def run_tool(name, args):
+    if name == "list_plugins":
+        return "\n".join(f"{p['name']}: {'مفعّلة' if p['enabled'] else 'متوقفة'} — {p['description']}"
+                         for p in _plugins_module().all_plugins())
+    if name == "set_plugin":
+        target, enabled = str(args.get("name", "")), bool(args.get("enabled"))
+        if target not in {p["name"] for p in _plugins_module().all_plugins()}:
+            return f"إضافة غير معروفة: {target}"
+        st = _plugin_state()
+        off = set(st.get("disabled_plugins", []))
+        if enabled:
+            off.discard(target)
+        else:
+            off.add(target)
+        st["disabled_plugins"] = sorted(off)
+        (AGENT_OPS / "plugins_state.json").write_text(json.dumps(st, ensure_ascii=False, indent=2), encoding="utf-8")
+        return f"تم {'تفعيل' if enabled else 'إيقاف'} إضافة {target}. الواجهة تطبّقه فوراً، وTelegram بعد إعادة تشغيل المستمع."
     if name == "channel_report_latest":
         return latest_report()[:3000] or "لا يوجد تقرير محفوظ بعد."
     if name == "run_channel_report":
