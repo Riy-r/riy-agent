@@ -11,6 +11,18 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import os as _os
+from pathlib import Path as _P
+def _load_env():
+    """Read agent_ops/.env so this works when started by the web UI, not only by systemd."""
+    f = _P(__file__).resolve().parent / '.env'
+    if not f.exists():
+        return
+    for line in f.read_text(encoding='utf-8').splitlines():
+        if '=' in line and not line.lstrip().startswith('#'):
+            k, v = line.split('=', 1)
+            _os.environ.setdefault(k.strip(), v.strip())
+_load_env()
 from browser_profile import open_page, guard
 from approvals import notify
 
